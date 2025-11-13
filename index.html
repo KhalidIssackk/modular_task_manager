@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Week 6 Lab - Modular Task Manager</title>
+  <style>
+    /* Minimal, clean styling for the lab */
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Arial, 'Apple Color Emoji', 'Segoe UI Emoji';
+      background: #fafafa;
+      color: #222;
+    }
+    .container {
+      max-width: 720px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+    }
+    header h1 { margin: 0 0 0.25rem; font-size: 2rem; }
+    .subtitle { margin: 0 0 1rem; color: #555; }
+    .add-task form {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 0.5rem;
+    }
+    #taskInput {
+      padding: 0.75rem 0.85rem;
+      font-size: 1rem;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      outline: none;
+    }
+    #addBtn, .secondary {
+      padding: 0.75rem 1rem;
+      font-size: 1rem;
+      border: 1px solid #222;
+      background: #222;
+      color: #fff;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .secondary {
+      border-color: #888;
+      background: #fff;
+      color: #333;
+    }
+    .secondary:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .filters {
+      margin: 1rem 0 0.5rem;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    #filterGroup button {
+      border: 1px solid #ccc;
+      background: #fff;
+      border-radius: 999px;
+      padding: 0.4rem 0.75rem;
+      cursor: pointer;
+    }
+    #filterGroup button.active { border-color: #222; font-weight: 600; }
+    .list ul {
+      list-style: none;
+      padding: 0;
+      margin: 0.5rem 0 0;
+    }
+    .task {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.65rem 0.75rem;
+      border-bottom: 1px solid #eee;
+    }
+    .task .left {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+    }
+    .task .title {
+      line-height: 1.4;
+      word-break: break-word;
+    }
+    .task.done .title { text-decoration: line-through; color: #777; }
+    .task button.delete {
+      border: none;
+      background: transparent;
+      font-size: 1.1rem;
+      cursor: pointer;
+      color: #999;
+      transition: color 0.2s;
+    }
+    .task button.delete:hover { color: #d32f2f; }
+    .status { margin-top: 0.5rem; color: #555; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <h1>Task Manager</h1>
+      <p class="subtitle">Objects, Classes, and ES Modules in action</p>
+    </header>
+
+    <section class="add-task">
+      <form id="taskForm" autocomplete="off">
+        <input id="taskInput" name="title" type="text" placeholder="Add a new task..." aria-label="Task title" required />
+        <button type="submit" id="addBtn">Add</button>
+      </form>
+    </section>
+
+    <section class="filters">
+      <div id="filterGroup" role="tablist" aria-label="Filters">
+        <button data-filter="all" class="active" role="tab" aria-selected="true">All</button>
+        <button data-filter="active" role="tab" aria-selected="false">Active</button>
+        <button data-filter="completed" role="tab" aria-selected="false">Completed</button>
+      </div>
+      <button id="clearCompleted" class="secondary" title="Remove all completed tasks">Clear Completed</button>
+    </section>
+
+    <section class="list">
+      <ul id="taskList" aria-live="polite"></ul>
+    </section>
+
+    <footer class="status">
+      <span id="counts">0 total, 0 active, 0 completed</span>
+    </footer>
+  </main>
+
+  <script type="module">
+    function uid() {
+      if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+        return crypto.randomUUID();
+      }
+      return String(Date.now()) + Math.random().toString(16).slice(2);
+    }
+
+    function escapeHTML(str) {
+      return String(str).replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      }[ch]));
+    }
+
+    class Task {
+      constructor(id, title, done = false) {
+        this.id = String(id);
+        this.title = String(title).trim();
+        this.done = Boolean(done);
+      }
+
+      toggle() {
+        this.done = !this.done;
+      }
+
+      toJSON() {
+        return { id: this.id, title: this.title, done: this.done };
+      }
+
+      static from(obj) {
+        if (!obj) return null;
+        return new Task(obj.id, obj.title, obj.done);
+      }
+    }
+
+    const KEY = 'awda_week6_tasks';
+
+    function loadTasks() {
+      try {
+        const raw = localStorage.getItem(KEY);
+        if (!raw) return [];
+        const arr = JSON.parse(raw);
+        return Array.isArray(arr) ? arr.map(Task.from).filter(Boolean) : [];
+      } catch (e) {
+        console.warn('Failed to load tasks, resetting', e);
+        return [];
+      }
+    }
+
+    function saveTasks(tasks) {
+      try {
+        localStorage.setItem(KEY, JSON.stringify(tasks));
+      } catch (e) {
+        console.error('Failed to save tasks', e);
+      }
+    }
+
+    function renderTasks(listEl, tasks, filter) {
+      const data = tasks.filter(t => {
+        if (filter === 'active') return !t.done;
+        if (filter === 'completed') return t.done;
+        return true;
+      });
+
+      listEl.innerHTML = data.map(t => `
+        <li class="task ${t.done ? 'done' : ''}" data-id="${escapeHTML(t.id)}">
+          <div class="left">
+            <input type="checkbox" ${t.done ? 'checked' : ''} aria-label="Mark ${escapeHTML(t.title)} as ${t.done ? 'incomplete' : 'complete'}">
+            <span class="title">${escapeHTML(t.title)}</span>
+          </div>
+          <button class="delete" title="Delete task" aria-label="Delete task">✕</button>
+        </li>
+      `).join('');
+    }
+
+    function updateCounts(countsEl, tasks) {
+      const total = tasks.length;
+      const active = tasks.filter(t => !t.done).length;
+      const completed = tasks.filter(t => t.done).length;
+      countsEl.textContent = `${total} total, ${active} active, ${completed} completed`;
+    }
+
+    function applyFilterStyles(groupEl, filter) {
+      const buttons = Array.from(groupEl.querySelectorAll('button[data-filter]'));
+      buttons.forEach(btn => {
+        const isActive = btn.dataset.filter === filter;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-selected', String(isActive));
+      });
+    }
+
+    let tasks = loadTasks();
+    let filter = 'all';
+
+    const els = {
+      form: document.getElementById('taskForm'),
+      input: document.getElementById('taskInput'),
+      list: document.getElementById('taskList'),
+      counts: document.getElementById('counts'),
+      filterGroup: document.getElementById('filterGroup'),
+      clearCompleted: document.getElementById('clearCompleted')
+    };
+
+    function render() {
+      renderTasks(els.list, tasks, filter);
+      updateCounts(els.counts, tasks);
+      applyFilterStyles(els.filterGroup, filter);
+      els.clearCompleted.disabled = !tasks.some(t => t.done);
+    }
+
+    function addTask(title) {
+      const t = new Task(uid(), title, false);
+      tasks.push(t);
+      saveTasks(tasks);
+      render();
+    }
+
+    function toggleTaskById(id) {
+      const t = tasks.find(x => x.id === id);
+      if (t) {
+        t.toggle();
+        saveTasks(tasks);
+        render();
+      }
+    }
+
+    function deleteTaskById(id) {
+      tasks = tasks.filter(x => x.id !== id);
+      saveTasks(tasks);
+      render();
+    }
+
+    function clearCompleted() {
+      tasks = tasks.filter(x => !x.done);
+      saveTasks(tasks);
+      render();
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      render();
+      els.input.focus();
+    });
+
+    els.form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const title = els.input.value.trim();
+      if (!title) return;
+      addTask(title);
+      els.form.reset();
+      els.input.focus();
+    });
+
+    els.list.addEventListener('change', (e) => {
+      const li = e.target.closest('li.task');
+      if (!li) return;
+      if (e.target.matches('input[type="checkbox"]')) {
+        toggleTaskById(li.dataset.id);
+      }
+    });
+
+    els.list.addEventListener('click', (e) => {
+      const li = e.target.closest('li.task');
+      if (!li) return;
+      if (e.target.matches('button.delete')) {
+        deleteTaskById(li.dataset.id);
+      }
+    });
+
+    els.filterGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-filter]');
+      if (!btn) return;
+      filter = btn.dataset.filter;
+      render();
+    });
+
+    els.clearCompleted.addEventListener('click', clearCompleted);
+  </script>
+</body>
+</html>
